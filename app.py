@@ -54,6 +54,12 @@ st.set_page_config(
 )
 
 
+def ui_text(lang: str, en: str, es: str) -> str:
+    """Return an English or Spanish UI string without expanding the translation file."""
+
+    return es if normalize_language(lang) == "es" else en
+
+
 def apply_page_styles() -> None:
     """Apply a small visual layer aligned with the portfolio palette."""
 
@@ -96,7 +102,7 @@ def apply_page_styles() -> None:
         div[data-testid="stAlert"] {
             border-radius: 12px;
         }
-        .privacy-note {
+        .privacy-note, .method-note {
             background: #ffffff;
             border: 1px solid #d8d3c7;
             border-left: 5px solid #174a7c;
@@ -233,7 +239,7 @@ def format_missing_table(table: pd.DataFrame, lang: str) -> pd.DataFrame:
 
 
 def add_age_range_column(df: pd.DataFrame) -> pd.DataFrame:
-    """Add an age range column when age is available."""
+    """Add the default interpretive age range column when age is available."""
 
     enriched = df.copy()
     if "age" in enriched.columns:
@@ -246,6 +252,141 @@ def add_age_range_column(df: pd.DataFrame) -> pd.DataFrame:
         ).astype("object")
         enriched["age_range"] = enriched["age_range"].fillna("sin_dato")
     return enriched
+
+
+def observed_age_distribution(df: pd.DataFrame, age_col: str = "age") -> pd.DataFrame:
+    """Return observed age counts using detected minimum and maximum as display limits."""
+
+    if age_col not in df.columns:
+        return pd.DataFrame(columns=["age", "records"])
+
+    age = pd.to_numeric(df[age_col], errors="coerce").dropna()
+    if age.empty:
+        return pd.DataFrame(columns=["age", "records"])
+
+    min_age = int(age.min())
+    max_age = int(age.max())
+    observed_index = list(range(min_age, max_age + 1))
+    counts = age.astype(int).value_counts().reindex(observed_index, fill_value=0).sort_index()
+    return counts.rename_axis("age").reset_index(name="records")
+
+
+def display_method_context(lang: str) -> None:
+    """Render a brief non-restrictive professional and TFI context note."""
+
+    st.markdown(
+        f"""
+        <div class="method-note">
+        <strong>{ui_text(lang, 'Methodological context', 'Contexto metodológico')}.</strong>
+        {ui_text(
+            lang,
+            'This app is a public, privacy-safe demo for tabular educational data analysis. It is connected to a broader Master\'s TFI workflow, but it is intentionally general enough to demonstrate data cleaning, QA, EDA, dashboards, and exportable reporting for multiple professional contexts.',
+            'Esta app es una demo pública y segura para analizar datos educativos tabulares. Está conectada con un flujo más amplio del TFI de maestría, pero se mantiene deliberadamente general para mostrar limpieza de datos, control de calidad, EDA, dashboards y reportes exportables en distintos contextos profesionales.'
+        )}
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def display_data_quality_warnings(cleaned: pd.DataFrame, metadata: dict[str, object], lang: str) -> None:
+    """Render compact data-quality warnings without silently deleting unusual values."""
+
+    st.header(ui_text(lang, "Data quality review", "Revisión de calidad de datos"))
+    st.caption(
+        ui_text(
+            lang,
+            "The app favors inspection over automatic deletion: unusual values may be errors, historical features, or meaningful source conventions.",
+            "La app prioriza la inspección por sobre la eliminación automática: los valores inusuales pueden ser errores, rasgos históricos o convenciones propias de la fuente.",
+        )
+    )
+
+    year_col = detect_year_column(cleaned)
+    course_col = detect_course_column(cleaned)
+    mapped_columns = metadata.get("column_mapping", {})
+
+    if mapped_columns:
+        with st.expander(ui_text(lang, "Detected column mappings", "Mapeos de columnas detectados")):
+            mapping_table = pd.DataFrame(
+                [{"observed_column": observed, "canonical_column": canonical} for observed, canonical in mapped_columns.items()]
+            )
+            safe_dataframe(mapping_table, use_container_width=True)
+
+    quality_rows: list[dict[str, object]] = []
+
+    if year_col:
+        years = pd.to_numeric(cleaned[year_col], errors="coerce").dropna().astype(int)
+        if not years.empty:
+            min_year = int(years.min())
+            max_year = int(years.max())
+            detected = sorted(years.unique().tolist())
+            missing_inside_range = [year for year in range(min_year, max_year + 1) if year not in detected]
+            quality_rows.append(
+                {
+                    "check": "year_range",
+                    "value": f"{min_year}–{max_year}",
+                    "details": f"{len(detected)} detected year(s)",
+                }
+            )
+            quality_rows.append(
+                {
+                    "check": "missing_years_inside_observed_range",
+                    "value": len(missing_inside_range),
+                    "details": ", ".join(map(str, missing_inside_range)) if missing_inside_range else "None",
+                }
+            )
+            if missing_inside_range:
+                st.warning(
+                    ui_text(
+                        lang,
+                        f"Missing years inside detected range: {', '.join(map(str, missing_inside_range))}.",
+                        f"Años faltantes dentro del rango detectado: {', '.join(map(str, missing_inside_range))}.",
+                    )
+                )
+    else:
+        st.info(ui_text(lang, "No year column was detected.", "No se detectó una columna de año."))
+
+    if "age" in cleaned.columns:
+        age = pd.to_numeric(cleaned["age"], errors="coerce").dropna()
+        if not age.empty:
+            min_age = float(age.min())
+            max_age = float(age.max())
+            quartile_1 = age.quantile(0.25)
+            quartile_3 = age.quantile(0.75)
+            iqr = quartile_3 - quartile_1
+            lower = quartile_1 - 1.5 * iqr
+            upper = quartile_3 + 1.5 * iqr
+            possible_outliers = int(((age < lower) | (age > upper)).sum())
+            quality_rows.extend(
+                [
+                    {"check": "observed_age_range", "value": f"{min_age:g}–{max_age:g}", "details": "Detected minimum and maximum age."},
+                    {"check": "possible_age_outliers_iqr", "value": possible_outliers, "details": f"IQR limits: {lower:.2f}–{upper:.2f}."},
+                ]
+            )
+            if min_age < 5 or max_age > 80:
+                st.warning(
+                    ui_text(
+                        lang,
+                        f"The observed age range is {min_age:g}–{max_age:g}. Review whether the extreme values are valid records, transcription issues, or mapping errors.",
+                        f"El rango de edad observado es {min_age:g}–{max_age:g}. Revisá si los valores extremos son registros válidos, problemas de transcripción o errores de mapeo.",
+                    )
+                )
+    else:
+        st.info(ui_text(lang, "No age column was detected.", "No se detectó una columna de edad."))
+
+    if course_col:
+        unique_courses = cleaned[course_col].dropna().astype(str).nunique()
+        quality_rows.append(
+            {"check": "detected_course_categories", "value": unique_courses, "details": f"Column: {course_col}"}
+        )
+    else:
+        st.info(ui_text(lang, "No course column was detected.", "No se detectó una columna de curso."))
+
+    if quality_rows:
+        report = pd.DataFrame(quality_rows)
+        if normalize_language(lang) == "es":
+            report = report.rename(columns={"check": "control", "value": "valor", "details": "detalle"})
+        safe_dataframe(report, use_container_width=True)
 
 
 def display_general_eda(cleaned: pd.DataFrame, metadata: dict[str, object], lang: str) -> None:
@@ -352,7 +493,6 @@ def display_enrollment_by_course(cleaned: pd.DataFrame, lang: str) -> tuple[pd.D
             styled_matrix = display_matrix.style.background_gradient(cmap="Blues", axis=None)
             safe_dataframe(styled_matrix, use_container_width=True)
         except (ImportError, ValueError, AttributeError):
-            # Fallback when Styler rendering fails (e.g., missing matplotlib on Streamlit Cloud)
             safe_dataframe(display_matrix, use_container_width=True)
 
     return course_table, matrix
@@ -384,16 +524,39 @@ def display_age_analysis(cleaned: pd.DataFrame, lang: str) -> pd.DataFrame:
         display_age_distribution = label_columns(age_distribution, lang)
         st.bar_chart(display_age_distribution.set_index(label_column("age", lang)))
 
+    range_mode = st.radio(
+        ui_text(lang, "Age range review mode", "Modo de revisión de rangos de edad"),
+        options=["observed", "fixed"],
+        horizontal=True,
+        format_func=lambda value: ui_text(
+            lang,
+            "Observed ages from detected min/max" if value == "observed" else "Fixed interpretive ranges",
+            "Edades observadas entre mínimo y máximo detectados" if value == "observed" else "Rangos interpretativos fijos",
+        ),
+    )
+    st.caption(
+        ui_text(
+            lang,
+            "Observed mode makes gaps visible by using the detected minimum and maximum age as limits. Fixed mode keeps the original interpretive ranges.",
+            "El modo observado vuelve visibles los huecos usando como límites la edad mínima y máxima detectadas. El modo fijo conserva los rangos interpretativos originales.",
+        )
+    )
+
     year_col = detect_year_column(cleaned)
     course_col = detect_course_column(cleaned)
     tab_ranges, tab_year, tab_course, tab_outliers = st.tabs(
         [t("age_ranges", lang), t("age_by_year", lang), t("age_by_course", lang), t("outliers", lang)]
     )
     with tab_ranges:
-        display_ranges = age_ranges(cleaned)
-        if not display_ranges.empty:
-            display_ranges = display_ranges.assign(age_range=display_ranges["age_range"].map(lambda value: label_age_range(value, lang)))
-        display_ranges = label_columns(display_ranges, lang)
+        if range_mode == "observed":
+            display_ranges = observed_age_distribution(cleaned)
+            if normalize_language(lang) == "es":
+                display_ranges = display_ranges.rename(columns={"age": "edad_observada", "records": "registros"})
+        else:
+            display_ranges = age_ranges(cleaned)
+            if not display_ranges.empty:
+                display_ranges = display_ranges.assign(age_range=display_ranges["age_range"].map(lambda value: label_age_range(value, lang)))
+            display_ranges = label_columns(display_ranges, lang)
         safe_dataframe(display_ranges, use_container_width=True)
     with tab_year:
         if year_col:
@@ -453,8 +616,7 @@ def display_categorical_analysis(cleaned: pd.DataFrame, lang: str) -> pd.DataFra
         valid_categorical_columns,
         format_func=lambda column: label_column(column, lang),
     )
-    
-    # Build distribution table with normalized types
+
     distribution = (
         cleaned[selected_column]
         .fillna(t("no_data", lang))
@@ -463,9 +625,7 @@ def display_categorical_analysis(cleaned: pd.DataFrame, lang: str) -> pd.DataFra
         .reset_index()
     )
     distribution.columns = ["category", "frequency"]
-    distribution["percent"] = (
-        (distribution["frequency"] / distribution["frequency"].sum() * 100).round(2)
-    )
+    distribution["percent"] = (distribution["frequency"] / distribution["frequency"].sum() * 100).round(2)
     distribution = distribution.reset_index(drop=True)
 
     st.subheader(t("distribution_of", lang, column=label_column(selected_column, lang)))
@@ -474,8 +634,8 @@ def display_categorical_analysis(cleaned: pd.DataFrame, lang: str) -> pd.DataFra
             display_distribution = label_columns(distribution, lang)
             st.bar_chart(display_distribution.set_index(label_column("category", lang))[label_column("frequency", lang)])
         except (ValueError, TypeError):
-            pass  # Chart may fail with certain types, but don't crash
-    
+            pass
+
     safe_dataframe(label_columns(distribution, lang), use_container_width=True)
 
     st.subheader(t("categorical_summary", lang))
@@ -633,6 +793,7 @@ def main() -> None:
     lang = select_language()
     st.title(t("app_title", lang))
     st.markdown(t("app_description", lang))
+    display_method_context(lang)
     st.markdown(
         f'<div class="privacy-note">{t("privacy_note", lang)}</div>',
         unsafe_allow_html=True,
@@ -653,6 +814,7 @@ def main() -> None:
         return None
 
     missing_report = missing_values_summary(cleaned)
+    display_data_quality_warnings(cleaned, metadata, lang)
     display_general_eda(cleaned, metadata, lang)
     enrollment_year = display_enrollment_by_year(cleaned, lang)
     enrollment_course, matrix = display_enrollment_by_course(cleaned, lang)
