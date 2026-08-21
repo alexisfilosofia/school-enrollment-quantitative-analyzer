@@ -15,7 +15,6 @@ from src.eda import (
     automatic_summary,
     categorical_summary,
     crosstab_summary,
-    dataset_overview,
     get_valid_categorical_columns,
     numeric_summary,
 )
@@ -55,43 +54,23 @@ st.set_page_config(
 
 
 def ui_text(lang: str, en: str, es: str) -> str:
-    """Return an English or Spanish UI string without expanding the translation file."""
+    """Return an English or Spanish UI string."""
 
     return es if normalize_language(lang) == "es" else en
 
 
 def apply_page_styles() -> None:
-    """Apply a small visual layer aligned with the portfolio palette."""
+    """Apply a visual layer aligned with the portfolio palette."""
 
     st.markdown(
         """
         <style>
-        .stApp {
-            background: #f7f5ef;
-            color: #1f2933;
-        }
-        .block-container {
-            padding-top: 2.4rem;
-            padding-bottom: 3rem;
-            max-width: 1180px;
-        }
-        [data-testid="stSidebar"] {
-            background: #ffffff;
-            border-right: 1px solid #d8d3c7;
-        }
-        h1, h2, h3 {
-            color: #101923;
-            letter-spacing: 0;
-        }
-        h1 {
-            font-size: clamp(2.1rem, 4vw, 3.7rem);
-            line-height: 1.04;
-        }
-        h2 {
-            border-top: 1px solid #d8d3c7;
-            padding-top: 1.5rem;
-            margin-top: 2rem;
-        }
+        .stApp { background: #f7f5ef; color: #1f2933; }
+        .block-container { padding-top: 2.4rem; padding-bottom: 3rem; max-width: 1180px; }
+        [data-testid="stSidebar"] { background: #ffffff; border-right: 1px solid #d8d3c7; }
+        h1, h2, h3 { color: #101923; letter-spacing: 0; }
+        h1 { font-size: clamp(2.1rem, 4vw, 3.7rem); line-height: 1.04; }
+        h2 { border-top: 1px solid #d8d3c7; padding-top: 1.5rem; margin-top: 2rem; }
         div[data-testid="stMetric"] {
             background: #ffffff;
             border: 1px solid #d8d3c7;
@@ -99,9 +78,7 @@ def apply_page_styles() -> None:
             padding: 1rem;
             box-shadow: 0 14px 35px rgba(23, 74, 124, 0.08);
         }
-        div[data-testid="stAlert"] {
-            border-radius: 12px;
-        }
+        div[data-testid="stAlert"] { border-radius: 12px; }
         .privacy-note, .method-note {
             background: #ffffff;
             border: 1px solid #d8d3c7;
@@ -111,55 +88,35 @@ def apply_page_styles() -> None:
             box-shadow: 0 14px 35px rgba(23, 74, 124, 0.07);
             margin: 1rem 0 1.5rem 0;
         }
-        .section-note {
-            color: #607080;
-            font-size: 0.95rem;
-        }
         </style>
         """,
         unsafe_allow_html=True,
     )
 
 
-def normalize_dataframe_for_display(data: object) -> object:
-    """Normalize display-only DataFrames before sending them to Streamlit."""
-
-    if not isinstance(data, pd.DataFrame):
-        return data
-
-    safe_df = data.copy()
-    safe_df.columns = [str(column) for column in safe_df.columns]
-    for column in safe_df.columns:
-        if safe_df[column].dtype == "object":
-            non_null = safe_df[column].dropna()
-            if non_null.map(type).nunique() > 1:
-                safe_df[column] = safe_df[column].astype(str)
-    return safe_df
-
-
 def safe_dataframe(data: object, **kwargs: object) -> None:
-    """
-    Safely render a DataFrame, normalizing types if needed.
+    """Safely render a DataFrame or Styler in Streamlit."""
 
-    Attempts to render with st.dataframe. If serialization fails,
-    converts columns to safe types and retries.
-    """
     render_kwargs = dict(kwargs)
     if "use_container_width" in render_kwargs and "width" not in render_kwargs:
         render_kwargs["width"] = "stretch" if render_kwargs.pop("use_container_width") else "content"
 
-    display_data = normalize_dataframe_for_display(data)
+    if isinstance(data, pd.DataFrame):
+        data = data.copy()
+        data.columns = [str(column) for column in data.columns]
+        for column in data.columns:
+            if data[column].dtype == "object":
+                non_null = data[column].dropna()
+                if not non_null.empty and non_null.map(type).nunique() > 1:
+                    data[column] = data[column].astype(str)
     try:
-        st.dataframe(display_data, **render_kwargs)
+        st.dataframe(data, **render_kwargs)
     except (ValueError, TypeError, ImportError):
-        if not isinstance(display_data, pd.DataFrame):
+        if isinstance(data, pd.DataFrame):
+            fallback = data.astype(str)
+            st.dataframe(fallback, **render_kwargs)
+        else:
             raise
-
-        fallback_df = display_data.copy()
-        for column in fallback_df.columns:
-            if fallback_df[column].dtype == "object":
-                fallback_df[column] = fallback_df[column].astype(str)
-        st.dataframe(fallback_df, **render_kwargs)
 
 
 def select_language() -> str:
@@ -184,11 +141,10 @@ def select_language() -> str:
 
 
 def load_input_data(lang: str) -> tuple[pd.DataFrame | None, str]:
-    """Render the sidebar and load data in memory."""
+    """Render upload controls and load data in memory."""
 
     st.sidebar.header(t("sidebar_upload_header", lang))
     st.sidebar.caption(t("sidebar_upload_caption", lang))
-
     uploaded_files = st.sidebar.file_uploader(
         t("upload_files", lang),
         type=["csv", "xlsx", "xls"],
@@ -216,12 +172,10 @@ def load_input_data(lang: str) -> tuple[pd.DataFrame | None, str]:
         try:
             for uploaded_file in uploaded_files:
                 uploaded_file.seek(0)
-            data = load_multiple_files(
-                uploaded_files,
-                read_all_sheets=read_all_sheets,
-                selected_sheet=selected_sheet,
+            return (
+                load_multiple_files(uploaded_files, read_all_sheets=read_all_sheets, selected_sheet=selected_sheet),
+                t("source_uploaded_files", lang),
             )
-            return data, t("source_uploaded_files", lang)
         except Exception as exc:
             st.error(t("load_files_error", lang, error=exc))
             return None, t("source_error", lang)
@@ -230,12 +184,6 @@ def load_input_data(lang: str) -> tuple[pd.DataFrame | None, str]:
         return load_csv(SAMPLE_DATA_PATH), t("source_sample_dataset", lang)
 
     return None, t("source_no_data", lang)
-
-
-def format_missing_table(table: pd.DataFrame, lang: str) -> pd.DataFrame:
-    """Translate missing value table columns for display."""
-
-    return label_columns(table, lang)
 
 
 def add_age_range_column(df: pd.DataFrame) -> pd.DataFrame:
@@ -271,22 +219,17 @@ def observed_age_distribution(df: pd.DataFrame, age_col: str = "age") -> pd.Data
     return counts.rename_axis("age").reset_index(name="records")
 
 
-def display_method_context(lang: str) -> None:
-    """Render a brief non-restrictive professional and TFI context note."""
+def render_context_notes(lang: str) -> None:
+    """Render privacy and methodological notes."""
 
-    st.markdown(
-        f"""
-        <div class="method-note">
-        <strong>{ui_text(lang, 'Methodological context', 'Contexto metodológico')}.</strong>
-        {ui_text(
-            lang,
-            'This app is a public, privacy-safe demo for tabular educational data analysis. It is connected to a broader Master\'s TFI workflow, but it is intentionally general enough to demonstrate data cleaning, QA, EDA, dashboards, and exportable reporting for multiple professional contexts.',
-            'Esta app es una demo pública y segura para analizar datos educativos tabulares. Está conectada con un flujo más amplio del TFI de maestría, pero se mantiene deliberadamente general para mostrar limpieza de datos, control de calidad, EDA, dashboards y reportes exportables en distintos contextos profesionales.'
-        )}
-        </div>
-        """,
-        unsafe_allow_html=True,
+    label = ui_text(lang, "Methodological context", "Contexto metodológico")
+    body = ui_text(
+        lang,
+        "This app is a public, privacy-safe demo for tabular educational data analysis. It is connected to a broader Master's TFI workflow, but it is intentionally general enough to demonstrate data cleaning, QA, EDA, dashboards, and exportable reporting for multiple professional contexts.",
+        "Esta app es una demo pública y segura para analizar datos educativos tabulares. Está conectada con un flujo más amplio del TFI de maestría, pero se mantiene deliberadamente general para mostrar limpieza de datos, control de calidad, EDA, dashboards y reportes exportables en distintos contextos profesionales.",
     )
+    st.markdown(f'<div class="method-note"><strong>{label}.</strong> {body}</div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="privacy-note">{t("privacy_note", lang)}</div>', unsafe_allow_html=True)
 
 
 def display_data_quality_warnings(cleaned: pd.DataFrame, metadata: dict[str, object], lang: str) -> None:
@@ -296,14 +239,15 @@ def display_data_quality_warnings(cleaned: pd.DataFrame, metadata: dict[str, obj
     st.caption(
         ui_text(
             lang,
-            "The app favors inspection over automatic deletion: unusual values may be errors, historical features, or meaningful source conventions.",
-            "La app prioriza la inspección por sobre la eliminación automática: los valores inusuales pueden ser errores, rasgos históricos o convenciones propias de la fuente.",
+            "The app favors inspection over automatic deletion: unusual values may be errors, historical features, or source conventions.",
+            "La app prioriza la inspección por sobre la eliminación automática: los valores inusuales pueden ser errores, rasgos históricos o convenciones de la fuente.",
         )
     )
 
     year_col = detect_year_column(cleaned)
     course_col = detect_course_column(cleaned)
     mapped_columns = metadata.get("column_mapping", {})
+    quality_rows: list[dict[str, object]] = []
 
     if mapped_columns:
         with st.expander(ui_text(lang, "Detected column mappings", "Mapeos de columnas detectados")):
@@ -312,8 +256,6 @@ def display_data_quality_warnings(cleaned: pd.DataFrame, metadata: dict[str, obj
             )
             safe_dataframe(mapping_table, use_container_width=True)
 
-    quality_rows: list[dict[str, object]] = []
-
     if year_col:
         years = pd.to_numeric(cleaned[year_col], errors="coerce").dropna().astype(int)
         if not years.empty:
@@ -321,20 +263,8 @@ def display_data_quality_warnings(cleaned: pd.DataFrame, metadata: dict[str, obj
             max_year = int(years.max())
             detected = sorted(years.unique().tolist())
             missing_inside_range = [year for year in range(min_year, max_year + 1) if year not in detected]
-            quality_rows.append(
-                {
-                    "check": "year_range",
-                    "value": f"{min_year}–{max_year}",
-                    "details": f"{len(detected)} detected year(s)",
-                }
-            )
-            quality_rows.append(
-                {
-                    "check": "missing_years_inside_observed_range",
-                    "value": len(missing_inside_range),
-                    "details": ", ".join(map(str, missing_inside_range)) if missing_inside_range else "None",
-                }
-            )
+            quality_rows.append({"check": "year_range", "value": f"{min_year}–{max_year}", "details": f"{len(detected)} detected year(s)"})
+            quality_rows.append({"check": "missing_years_inside_observed_range", "value": len(missing_inside_range), "details": ", ".join(map(str, missing_inside_range)) if missing_inside_range else "None"})
             if missing_inside_range:
                 st.warning(
                     ui_text(
@@ -357,17 +287,13 @@ def display_data_quality_warnings(cleaned: pd.DataFrame, metadata: dict[str, obj
             lower = quartile_1 - 1.5 * iqr
             upper = quartile_3 + 1.5 * iqr
             possible_outliers = int(((age < lower) | (age > upper)).sum())
-            quality_rows.extend(
-                [
-                    {"check": "observed_age_range", "value": f"{min_age:g}–{max_age:g}", "details": "Detected minimum and maximum age."},
-                    {"check": "possible_age_outliers_iqr", "value": possible_outliers, "details": f"IQR limits: {lower:.2f}–{upper:.2f}."},
-                ]
-            )
+            quality_rows.append({"check": "observed_age_range", "value": f"{min_age:g}–{max_age:g}", "details": "Detected minimum and maximum age"})
+            quality_rows.append({"check": "possible_age_outliers_iqr", "value": possible_outliers, "details": f"IQR limits: {lower:.2f}–{upper:.2f}"})
             if min_age < 5 or max_age > 80:
                 st.warning(
                     ui_text(
                         lang,
-                        f"The observed age range is {min_age:g}–{max_age:g}. Review whether the extreme values are valid records, transcription issues, or mapping errors.",
+                        f"Observed age range is {min_age:g}–{max_age:g}. Review whether extreme values are valid records, transcription issues, or mapping errors.",
                         f"El rango de edad observado es {min_age:g}–{max_age:g}. Revisá si los valores extremos son registros válidos, problemas de transcripción o errores de mapeo.",
                     )
                 )
@@ -376,9 +302,7 @@ def display_data_quality_warnings(cleaned: pd.DataFrame, metadata: dict[str, obj
 
     if course_col:
         unique_courses = cleaned[course_col].dropna().astype(str).nunique()
-        quality_rows.append(
-            {"check": "detected_course_categories", "value": unique_courses, "details": f"Column: {course_col}"}
-        )
+        quality_rows.append({"check": "detected_course_categories", "value": unique_courses, "details": f"Column: {course_col}"})
     else:
         st.info(ui_text(lang, "No course column was detected.", "No se detectó una columna de curso."))
 
@@ -393,16 +317,16 @@ def display_general_eda(cleaned: pd.DataFrame, metadata: dict[str, object], lang
     """Render general EDA information."""
 
     st.header(t("general_eda", lang))
-    overview = dataset_overview(cleaned)
-    metric_cols = st.columns(4)
-    metric_cols[0].metric(t("total_records", lang), f"{overview['rows']:,}")
-    metric_cols[1].metric(t("column_count", lang), f"{overview['columns']:,}")
-    metric_cols[2].metric(t("detected_years", lang), f"{overview['detected_years']:,}")
-    metric_cols[3].metric(t("detected_courses", lang), f"{overview['detected_courses']:,}")
+    overview_rows = len(cleaned)
+    overview_columns = len(cleaned.columns)
+    year_col = detect_year_column(cleaned)
+    course_col = detect_course_column(cleaned)
 
-    duplicate_student_ids = overview.get("duplicate_student_ids")
-    if duplicate_student_ids is not None:
-        st.caption(t("duplicate_student_ids", lang, count=f"{duplicate_student_ids:,}"))
+    metric_cols = st.columns(4)
+    metric_cols[0].metric(t("total_records", lang), f"{overview_rows:,}")
+    metric_cols[1].metric(t("column_count", lang), f"{overview_columns:,}")
+    metric_cols[2].metric(t("detected_years", lang), f"{cleaned[year_col].nunique(dropna=True) if year_col else 0:,}")
+    metric_cols[3].metric(t("detected_courses", lang), f"{cleaned[course_col].nunique(dropna=True) if course_col else 0:,}")
 
     dropped_columns = metadata.get("dropped_empty_columns", [])
     if dropped_columns:
@@ -410,19 +334,15 @@ def display_general_eda(cleaned: pd.DataFrame, metadata: dict[str, object], lang
     else:
         st.caption(t("no_empty_columns", lang))
 
-    tab_preview, tab_missing, tab_types = st.tabs(
-        [t("tab_preview", lang), t("tab_missing", lang), t("tab_types", lang)]
-    )
+    tab_preview, tab_missing, tab_types = st.tabs([t("tab_preview", lang), t("tab_missing", lang), t("tab_types", lang)])
     with tab_preview:
         safe_dataframe(cleaned.head(20), use_container_width=True)
     with tab_missing:
         missing_table = metadata.get("missing_values")
         if isinstance(missing_table, pd.DataFrame):
-            safe_dataframe(format_missing_table(missing_table, lang), use_container_width=True)
+            safe_dataframe(label_columns(missing_table, lang), use_container_width=True)
     with tab_types:
-        dtype_table = pd.DataFrame(
-            {label_column("column", lang): cleaned.dtypes.index, t("tab_types", lang): cleaned.dtypes.astype(str).values}
-        )
+        dtype_table = pd.DataFrame({label_column("column", lang): cleaned.dtypes.index, t("tab_types", lang): cleaned.dtypes.astype(str).values})
         safe_dataframe(dtype_table, use_container_width=True)
 
 
@@ -432,7 +352,6 @@ def display_enrollment_by_year(cleaned: pd.DataFrame, lang: str) -> pd.DataFrame
     st.header(t("enrollment_by_year", lang))
     table = enrollment_by_year(cleaned)
     growth = enrollment_growth(table)
-
     if table.empty:
         st.warning(t("no_year_column", lang))
         return table
@@ -440,16 +359,8 @@ def display_enrollment_by_year(cleaned: pd.DataFrame, lang: str) -> pd.DataFrame
     high = table.loc[table["records"].idxmax()]
     low = table.loc[table["records"].idxmin()]
     metric_cols = st.columns(2)
-    metric_cols[0].metric(
-        t("highest_enrollment_year", lang),
-        f"{high['year']}",
-        t("records_delta", lang, count=int(high["records"])),
-    )
-    metric_cols[1].metric(
-        t("lowest_enrollment_year", lang),
-        f"{low['year']}",
-        t("records_delta", lang, count=int(low["records"])),
-    )
+    metric_cols[0].metric(t("highest_enrollment_year", lang), f"{high['year']}", t("records_delta", lang, count=int(high["records"])))
+    metric_cols[1].metric(t("lowest_enrollment_year", lang), f"{low['year']}", t("records_delta", lang, count=int(low["records"])))
 
     display_table = label_columns(table, lang)
     chart_data = prepare_line_chart(display_table, label_column("year", lang), label_column("records", lang))
@@ -457,8 +368,7 @@ def display_enrollment_by_year(cleaned: pd.DataFrame, lang: str) -> pd.DataFrame
     safe_dataframe(display_table, use_container_width=True)
 
     st.subheader(t("year_over_year_change", lang))
-    display_growth = label_columns(growth, lang)
-    safe_dataframe(display_growth, use_container_width=True)
+    safe_dataframe(label_columns(growth, lang), use_container_width=True)
     return table
 
 
@@ -468,7 +378,6 @@ def display_enrollment_by_course(cleaned: pd.DataFrame, lang: str) -> tuple[pd.D
     st.header(t("enrollment_by_course", lang))
     course_table = enrollment_by_course(cleaned)
     matrix = year_course_matrix(cleaned)
-
     if course_table.empty:
         st.warning(t("no_course_column", lang))
         return course_table, matrix
@@ -478,9 +387,8 @@ def display_enrollment_by_course(cleaned: pd.DataFrame, lang: str) -> tuple[pd.D
     st.bar_chart(chart_data)
     safe_dataframe(display_course, use_container_width=True)
 
-    percentages = label_columns(course_percentages(course_table), lang)
     st.subheader(t("course_percentages", lang))
-    safe_dataframe(percentages, use_container_width=True)
+    safe_dataframe(label_columns(course_percentages(course_table), lang), use_container_width=True)
 
     st.subheader(t("year_course_matrix", lang))
     if matrix.empty:
@@ -490,11 +398,9 @@ def display_enrollment_by_course(cleaned: pd.DataFrame, lang: str) -> tuple[pd.D
         display_matrix.index.name = label_column("year", lang)
         display_matrix.columns.name = label_column("course", lang)
         try:
-            styled_matrix = display_matrix.style.background_gradient(cmap="Blues", axis=None)
-            safe_dataframe(styled_matrix, use_container_width=True)
+            safe_dataframe(display_matrix.style.background_gradient(cmap="Blues", axis=None), use_container_width=True)
         except (ImportError, ValueError, AttributeError):
             safe_dataframe(display_matrix, use_container_width=True)
-
     return course_table, matrix
 
 
@@ -537,16 +443,15 @@ def display_age_analysis(cleaned: pd.DataFrame, lang: str) -> pd.DataFrame:
     st.caption(
         ui_text(
             lang,
-            "Observed mode makes gaps visible by using the detected minimum and maximum age as limits. Fixed mode keeps the original interpretive ranges.",
+            "Observed mode makes gaps visible by using detected minimum and maximum age as limits. Fixed mode keeps the original interpretive ranges.",
             "El modo observado vuelve visibles los huecos usando como límites la edad mínima y máxima detectadas. El modo fijo conserva los rangos interpretativos originales.",
         )
     )
 
+    tab_ranges, tab_year, tab_course, tab_outliers = st.tabs([t("age_ranges", lang), t("age_by_year", lang), t("age_by_course", lang), t("outliers", lang)])
     year_col = detect_year_column(cleaned)
     course_col = detect_course_column(cleaned)
-    tab_ranges, tab_year, tab_course, tab_outliers = st.tabs(
-        [t("age_ranges", lang), t("age_by_year", lang), t("age_by_course", lang), t("outliers", lang)]
-    )
+
     with tab_ranges:
         if range_mode == "observed":
             display_ranges = observed_age_distribution(cleaned)
@@ -558,34 +463,21 @@ def display_age_analysis(cleaned: pd.DataFrame, lang: str) -> pd.DataFrame:
                 display_ranges = display_ranges.assign(age_range=display_ranges["age_range"].map(lambda value: label_age_range(value, lang)))
             display_ranges = label_columns(display_ranges, lang)
         safe_dataframe(display_ranges, use_container_width=True)
+
     with tab_year:
         if year_col:
-            by_year = (
-                cleaned.assign(age=pd.to_numeric(cleaned["age"], errors="coerce"))
-                .dropna(subset=["age", year_col])
-                .groupby(year_col)["age"]
-                .mean()
-                .round(2)
-                .reset_index()
-                .rename(columns={year_col: "year", "age": "average_age"})
-            )
+            by_year = cleaned.assign(age=pd.to_numeric(cleaned["age"], errors="coerce")).dropna(subset=["age", year_col]).groupby(year_col)["age"].mean().round(2).reset_index().rename(columns={year_col: "year", "age": "average_age"})
             safe_dataframe(label_columns(by_year, lang), use_container_width=True)
         else:
             st.info(t("no_year_column", lang))
+
     with tab_course:
         if course_col:
-            by_course = (
-                cleaned.assign(age=pd.to_numeric(cleaned["age"], errors="coerce"))
-                .dropna(subset=["age", course_col])
-                .groupby(course_col)["age"]
-                .mean()
-                .round(2)
-                .reset_index()
-                .rename(columns={course_col: "course", "age": "average_age"})
-            )
+            by_course = cleaned.assign(age=pd.to_numeric(cleaned["age"], errors="coerce")).dropna(subset=["age", course_col]).groupby(course_col)["age"].mean().round(2).reset_index().rename(columns={course_col: "course", "age": "average_age"})
             safe_dataframe(label_columns(by_course, lang), use_container_width=True)
         else:
             st.info(t("no_course_column", lang))
+
     with tab_outliers:
         age = pd.to_numeric(cleaned["age"], errors="coerce")
         quartile_1 = age.quantile(0.25)
@@ -596,7 +488,6 @@ def display_age_analysis(cleaned: pd.DataFrame, lang: str) -> pd.DataFrame:
         outlier_count = int(((age < lower) | (age > upper)).sum())
         st.metric(t("possible_age_outliers", lang), outlier_count)
         st.caption(t("iqr_caption", lang, lower=lower, upper=upper))
-
     return summary
 
 
@@ -606,44 +497,28 @@ def display_categorical_analysis(cleaned: pd.DataFrame, lang: str) -> pd.DataFra
     st.header(t("categorical_analysis", lang))
     categorical_report = categorical_summary(cleaned)
     valid_categorical_columns = get_valid_categorical_columns(cleaned)
-
     if not valid_categorical_columns:
         st.info(t("no_categorical_variables", lang))
         return categorical_report
 
-    selected_column = st.sidebar.selectbox(
-        t("categorical_column_select", lang),
-        valid_categorical_columns,
-        format_func=lambda column: label_column(column, lang),
-    )
-
-    distribution = (
-        cleaned[selected_column]
-        .fillna(t("no_data", lang))
-        .astype(str)
-        .value_counts(dropna=False)
-        .reset_index()
-    )
+    selected_column = st.sidebar.selectbox(t("categorical_column_select", lang), valid_categorical_columns, format_func=lambda column: label_column(column, lang))
+    distribution = cleaned[selected_column].fillna(t("no_data", lang)).astype(str).value_counts(dropna=False).reset_index()
     distribution.columns = ["category", "frequency"]
     distribution["percent"] = (distribution["frequency"] / distribution["frequency"].sum() * 100).round(2)
-    distribution = distribution.reset_index(drop=True)
 
     st.subheader(t("distribution_of", lang, column=label_column(selected_column, lang)))
-    if "category" in distribution.columns and "frequency" in distribution.columns:
-        try:
-            display_distribution = label_columns(distribution, lang)
-            st.bar_chart(display_distribution.set_index(label_column("category", lang))[label_column("frequency", lang)])
-        except (ValueError, TypeError):
-            pass
-
+    try:
+        display_distribution = label_columns(distribution, lang)
+        st.bar_chart(display_distribution.set_index(label_column("category", lang))[label_column("frequency", lang)])
+    except (ValueError, TypeError):
+        pass
     safe_dataframe(label_columns(distribution, lang), use_container_width=True)
 
     st.subheader(t("categorical_summary", lang))
     display_report = categorical_report.copy()
     if "value" in display_report.columns:
         display_report["value"] = display_report["value"].replace({"Sin dato": t("no_data", lang)})
-    display_report = label_columns(display_report, lang)
-    safe_dataframe(display_report, use_container_width=True)
+    safe_dataframe(label_columns(display_report, lang), use_container_width=True)
     return categorical_report
 
 
@@ -651,15 +526,10 @@ def display_descriptive_statistics(cleaned: pd.DataFrame, missing_report: pd.Dat
     """Render descriptive statistics section."""
 
     st.header(t("descriptive_statistics", lang))
-    tab_numeric, tab_categorical, tab_missing, tab_cardinality = st.tabs(
-        [t("numeric_variables", lang), t("categorical_variables", lang), t("tab_missing", lang), t("cardinality", lang)]
-    )
+    tab_numeric, tab_categorical, tab_missing, tab_cardinality = st.tabs([t("numeric_variables", lang), t("categorical_variables", lang), t("tab_missing", lang), t("cardinality", lang)])
     with tab_numeric:
         numeric = numeric_summary(cleaned)
-        if numeric.empty:
-            st.info(t("no_numeric_variables", lang))
-        else:
-            safe_dataframe(label_columns(numeric, lang), use_container_width=True)
+        safe_dataframe(label_columns(numeric, lang), use_container_width=True) if not numeric.empty else st.info(t("no_numeric_variables", lang))
     with tab_categorical:
         categorical = categorical_summary(cleaned, max_unique=10)
         if categorical.empty:
@@ -670,14 +540,9 @@ def display_descriptive_statistics(cleaned: pd.DataFrame, missing_report: pd.Dat
                 display_categorical["value"] = display_categorical["value"].replace({"Sin dato": t("no_data", lang)})
             safe_dataframe(label_columns(display_categorical, lang), use_container_width=True)
     with tab_missing:
-        safe_dataframe(format_missing_table(missing_report, lang), use_container_width=True)
+        safe_dataframe(label_columns(missing_report, lang), use_container_width=True)
     with tab_cardinality:
-        cardinality = pd.DataFrame(
-            {
-                "column": cleaned.columns,
-                "unique_values": [cleaned[column].nunique(dropna=True) for column in cleaned.columns],
-            }
-        )
+        cardinality = pd.DataFrame({"column": cleaned.columns, "unique_values": [cleaned[column].nunique(dropna=True) for column in cleaned.columns]})
         safe_dataframe(label_columns(cardinality, lang), use_container_width=True)
 
 
@@ -689,7 +554,6 @@ def display_crosstabs(cleaned: pd.DataFrame, lang: str) -> dict[str, pd.DataFram
     year_col = detect_year_column(enriched)
     course_col = detect_course_column(enriched)
     available_crosstabs: dict[str, tuple[str, str]] = {}
-
     if year_col and course_col:
         available_crosstabs["year_course"] = (year_col, course_col)
     if year_col and "age_range" in enriched.columns:
@@ -707,18 +571,13 @@ def display_crosstabs(cleaned: pd.DataFrame, lang: str) -> dict[str, pd.DataFram
         st.info(t("no_crosstabs", lang))
         return {}
 
-    selected_tables = st.multiselect(
-        t("select_crosstabs", lang),
-        options=list(available_crosstabs.keys()),
-        default=list(available_crosstabs.keys())[:3],
-        format_func=lambda key: label_crosstab(key, lang),
-    )
+    selected_tables = st.multiselect(t("select_crosstabs", lang), options=list(available_crosstabs.keys()), default=list(available_crosstabs.keys())[:3], format_func=lambda key: label_crosstab(key, lang))
     rendered_tables: dict[str, pd.DataFrame] = {}
     for key in selected_tables:
         row_col, col_col = available_crosstabs[key]
         table = crosstab_summary(enriched, row_col, col_col)
-        label = label_crosstab(key, lang)
         rendered_tables[key] = table
+        label = label_crosstab(key, lang)
         st.subheader(label)
         display_table = table.copy()
         if row_col == "age_range":
@@ -728,13 +587,7 @@ def display_crosstabs(cleaned: pd.DataFrame, lang: str) -> dict[str, pd.DataFram
         display_table.index.name = label_column(row_col, lang)
         display_table.columns.name = label_column(col_col, lang)
         safe_dataframe(display_table, use_container_width=True)
-        st.download_button(
-            t("download_crosstab", lang, label=label.lower()),
-            data=make_csv_download(table.reset_index()),
-            file_name=f"{key}.csv",
-            mime="text/csv",
-        )
-
+        st.download_button(t("download_crosstab", lang, label=label.lower()), data=make_csv_download(table.reset_index()), file_name=f"{key}.csv", mime="text/csv")
     return rendered_tables
 
 
@@ -771,19 +624,8 @@ def display_exports(
         "categorical_summary.csv": t("download_categorical_summary", lang),
     }
     for index, (filename, table) in enumerate(tables.items()):
-        export_columns[index % 2].download_button(
-            labels.get(filename, t("download_file", lang, filename=filename)),
-            data=make_csv_download(table),
-            file_name=filename,
-            mime="text/csv",
-        )
-
-    st.download_button(
-        t("download_zip", lang),
-        data=build_zip_export(tables),
-        file_name="full_analysis_summary.zip",
-        mime="application/zip",
-    )
+        export_columns[index % 2].download_button(labels.get(filename, t("download_file", lang, filename=filename)), data=make_csv_download(table), file_name=filename, mime="text/csv")
+    st.download_button(t("download_zip", lang), data=build_zip_export(tables), file_name="full_analysis_summary.zip", mime="application/zip")
 
 
 def main() -> None:
@@ -793,11 +635,7 @@ def main() -> None:
     lang = select_language()
     st.title(t("app_title", lang))
     st.markdown(t("app_description", lang))
-    display_method_context(lang)
-    st.markdown(
-        f'<div class="privacy-note">{t("privacy_note", lang)}</div>',
-        unsafe_allow_html=True,
-    )
+    render_context_notes(lang)
 
     raw_data, source_label = load_input_data(lang)
     if raw_data is None or raw_data.empty:
@@ -805,7 +643,6 @@ def main() -> None:
         return None
 
     st.sidebar.success(t("loaded_source", lang, source=source_label))
-
     with st.spinner(t("cleaning_spinner", lang)):
         cleaned, metadata = clean_enrollment_dataset(raw_data)
 
